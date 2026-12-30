@@ -10,6 +10,10 @@ targets:
       - App.swift
       - Ear.swift
       - Spotter.swift
+      - Listener.swift
+      - Voice.swift
+      - Net.swift
+      - SelfTest.swift
       - Assets.xcassets
       - { path: ear, type: folder }
     dependencies:
@@ -17,8 +21,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.xiaoc.eartest
-        MARKETING_VERSION: "0.1"
-        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "2"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -26,12 +30,13 @@ targets:
     info:
       path: Info.plist
       properties:
-        CFBundleDisplayName: 小c測試
+        CFBundleDisplayName: 小c
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
-        NSMicrophoneUsageDescription: 用來聽你有沒有叫「小C」。聲音只在手機裡辨認，不會存檔，也不會上傳。
+        NSMicrophoneUsageDescription: 用來聽你有沒有叫「小C」，這部分只在手機裡辨認。叫了她之後你說的話，會傳到你自己的中繼站。
         UIBackgroundModes: [audio]
         UILaunchScreen: {}
         UIFileSharingEnabled: true
+        NSAppTransportSecurity: { NSAllowsLocalNetworking: true }
         LSSupportsOpeningDocumentsInPlace: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]

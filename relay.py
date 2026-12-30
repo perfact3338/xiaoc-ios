@@ -1,0 +1,13 @@
+# a pretend relay, for the test when the app is built
+import http.server,json,struct
+fr=lambda k,b:k+struct.pack('<I',len(b))+b
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(s):
+        d=s.rfile.read(int(s.headers['Content-Length'])); n=struct.unpack('<I',d[:4])[0]; o=json.loads(d[4:4+n]); pcm=d[4+n:]; k=o['kind']
+        print('RELAY',k,o.get('phone'),round(len(pcm)/32000,1),'s',flush=True)
+        ok=s.headers.get('X-Device-Key')=='test'; s.send_response(200 if ok else 401); s.send_header('X-Voice','V1')
+        if k in('after','follow','called'): s.send_header('X-User-Text',k)
+        b=b'\0'*9600 if k=='say' else fr(b'T',('慢慢想，我在。' if k=='silence' else '好，收到。').encode())+fr(b'A',b'\0'*9601)+fr(b'A',b'\0'*6399)
+        s.send_header('Content-Length',str(len(b))); s.end_headers(); s.wfile.write(b)
+    def log_message(s,*a): pass
+http.server.ThreadingHTTPServer(('127.0.0.1',8099),H).serve_forever()

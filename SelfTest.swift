@@ -1,0 +1,48 @@
+import Foundation
+
+/// Used only when the app is built: made-up recordings go through the whole conversation against a pretend relay.
+final class SelfTest {
+  static let shared = SelfTest()
+  private let ear = Ear()
+  private func say(_ s: String) { FileHandle.standardError.write(Data(("SELFTEST " + s + "\n").utf8)) }
+  private func wav(_ k: String) -> [Float] {
+    guard let d = FileManager.default.contents(atPath: ProcessInfo.processInfo.environment[k] ?? "") else { return [] }
+    var x: [Float] = []
+    d.dropFirst(44).withUnsafeBytes { p in for i in 0..<(p.count / 2) { x.append(Float(Int16(littleEndian: p.loadUnaligned(fromByteOffset: i * 2, as: Int16.self))) / 32768) } }
+    return x
+  }
+  private func hush(_ s: Double) -> [Float] { (0..<Int(s * 16000)).map { _ in Float.random(in: -0.0005...0.0005) } }
+  private var bad = 0
+  private func check(_ ok: Bool, _ s: String) { say((ok ? "ok " : "NO ") + s); if !ok { bad += 1 } }
+
+  func run() {
+    var f = Frames(); var n = UInt32(3).littleEndian
+    let one = Data([84]) + Data(bytes: &n, count: 4) + Data("abc".utf8)
+    let a = f.add(one.prefix(4)), b = f.add(one.dropFirst(4) + one)
+    check(a.isEmpty && b.count == 2 && b[1].body == Data("abc".utf8) && b[0].kind == "T", "frames")
+    check(wantsStop("好了，可以了。") && wantsStop("先這樣") && !wantsStop("吃飽好了，我們去哪") && !wantsStop("要停在哪裡？"), "stop words")
+    Key.forTest = "test"; ear.relay = "http://127.0.0.1:8099"; ear.testing = true; ear.saveKey("test")
+    check(ear.makeEars(), "models")
+    Task { @MainActor in await self.talk() }
+  }
+  /// plays sound in at its real speed
+  @MainActor private func play(_ x: [Float]) async { var i = 0; while i < x.count { ear.test(Array(x[i..<min(i + 1600, x.count)])); i += 1600; try? await Task.sleep(nanoseconds: 100_000_000) } }
+  @MainActor private func wait(_ s: Double, _ f: () -> Bool) async -> Bool { for _ in 0..<Int(s * 20) { if f() { return true }; try? await Task.sleep(nanoseconds: 50_000_000) }; return f() }
+  @MainActor private func talk() async {
+    let name = wav("YES"), words = wav("WORDS")
+    check(!name.isEmpty && !words.isEmpty, "sounds")
+    check(await wait(8) { !Lines.voice.isEmpty }, "short lines fetched")
+    await play(hush(1) + wav("NO") + hush(1)); check(ear.count == 0, "other words leave her quiet")
+    await play(name + hush(1.3)); check(ear.count == 1, "name heard")
+    check(await wait(8) { self.ear.state == .listen && !self.ear.she.isEmpty }, "answers, then listens")
+    await play(hush(0.4) + words + hush(1.2)); check(await wait(8) { self.ear.she == "好，收到。" }, "sentence sent and answered: " + ear.he)
+    check(await wait(8) { self.ear.state == .listen }, "listens again")
+    await play(hush(7.6)); check(ear.state == .rest, "goes quiet by herself")
+    await play(name + words + hush(1.2)); check(await wait(8) { self.ear.he == "called" }, "name and sentence in one breath")
+    _ = await wait(6) { self.ear.state == .listen }; await play(hush(7.6))
+    await play(name + hush(1.3)); _ = await wait(8) { self.ear.state == .listen }
+    await play(hush(7.6)); check(await wait(8) { self.ear.she == "慢慢想，我在。" }, "a line when he says nothing")
+    _ = await wait(8) { self.ear.state == .listen }; await play(hush(7.6)); check(ear.state == .rest, "then quiet")
+    say(bad == 0 ? "PASS" : "FAIL \(bad)"); exit(bad == 0 ? 0 : 1)
+  }
+}
