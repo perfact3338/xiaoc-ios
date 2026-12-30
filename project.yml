@@ -1,7 +1,7 @@
 name: XiaoC
 options: { bundleIdPrefix: app.xiaoc, deploymentTarget: { iOS: "16.0" } }
 packages:
-  sherpa: { url: https://github.com/k2-fsa/sherpa-onnx, revision: 47b97848eb2e0f5e4d2ca4a9aab79223a08bd315 }
+  sherpa: { url: https://github.com/k2-fsa/sherpa-onnx, revision: 4d40f91e0ddedf4bc7937aee5a2ca5862785a745 }
 targets:
   XiaoC:
     type: application
