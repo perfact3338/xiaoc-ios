@@ -1,6 +1,7 @@
 name: build
 on: { push: {}, workflow_dispatch: {} }
 permissions: { contents: write }
+concurrency: { group: build, cancel-in-progress: true }
 jobs:
   ipa:
     strategy: { fail-fast: false, matrix: { os: [macos-latest, macos-15-intel] } }
@@ -12,10 +13,11 @@ jobs:
         run: |
           M=sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20; T=epoch-13-avg-2-chunk-16-left-64
           curl -fsSL https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/$M.tar.bz2 | tar xj
-          mkdir ear; cp $M/encoder-$T.int8.onnx ear/enc.onnx; cp $M/decoder-$T.onnx ear/dec.onnx; cp $M/joiner-$T.int8.onnx ear/join.onnx; cp $M/tokens.txt ear/; ls -la ear
-          mkdir -p Assets.xcassets/AppIcon.appiconset; mv icon.png Assets.xcassets/AppIcon.appiconset/
+          mkdir ear; cp $M/encoder-$T.int8.onnx ear/enc.onnx; cp $M/decoder-$T.onnx ear/dec.onnx; cp $M/joiner-$T.int8.onnx ear/join.onnx; cp $M/tokens.txt ear/; curl -fsSL -o ear/vad.onnx https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx; ls -la ear
+          mkdir -p Assets.xcassets/AppIcon.appiconset Assets.xcassets/xiaoc.imageset; cp icon.png Assets.xcassets/xiaoc.imageset/; mv icon.png Assets.xcassets/AppIcon.appiconset/
           echo '{"info":{"author":"xcode","version":1}}' > Assets.xcassets/Contents.json
           echo '{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > Assets.xcassets/AppIcon.appiconset/Contents.json
+          echo '{"images":[{"filename":"icon.png","idiom":"universal"}],"info":{"author":"xcode","version":1}}' > Assets.xcassets/xiaoc.imageset/Contents.json
       - run: brew install xcodegen && xcodegen
       - name: check the name spotter in the simulator
         continue-on-error: true
@@ -25,7 +27,10 @@ jobs:
           ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;print([x['udid'] for l in json.load(sys.stdin)['devices'].values() for x in l if 'iPhone' in x['name']][0])")
           xcrun simctl boot $ID; xcrun simctl bootstatus $ID
           xcrun simctl install $ID sim/Build/Products/Debug-iphonesimulator/XiaoC.app
-          SIMCTL_CHILD_SELFTEST=1 SIMCTL_CHILD_YES=$PWD/yes.wav SIMCTL_CHILD_NO=$PWD/no.wav xcrun simctl launch --console-pty $ID app.xiaoc.eartest 2>&1 | tee out.txt || true
+          python3 relay.py > relay.txt & 
+          sleep 1
+          SIMCTL_CHILD_SELFTEST=1 SIMCTL_CHILD_YES=$PWD/yes.wav SIMCTL_CHILD_NO=$PWD/no.wav SIMCTL_CHILD_WORDS=$PWD/words.wav xcrun simctl launch --console-pty $ID app.xiaoc.eartest 2>&1 | tee out.txt || true
+          cat relay.txt
           grep "SELFTEST PASS" out.txt
       - name: build for the phone
         run: |
@@ -34,7 +39,7 @@ jobs:
           mkdir Payload && cp -R dev/Build/Products/Release-iphoneos/XiaoC.app Payload/ && zip -qr XiaoC.ipa Payload && ls -la XiaoC.ipa
       - uses: actions/upload-artifact@v4
         with: { name: "XiaoC-${{ matrix.os }}", path: XiaoC.ipa }
-      - run: gh release delete test-${{ matrix.os }} --yes --cleanup-tag || true; gh release create test-${{ matrix.os }} XiaoC.ipa --title "小c測試版" --notes "自己側載用的測試版 ${{ matrix.os }}。$(grep SELFTEST out.txt || echo 模擬器沒測到)"
+      - run: gh release delete test-${{ matrix.os }} --yes --cleanup-tag || true; gh release create test-${{ matrix.os }} XiaoC.ipa --title "小c 1.0" --notes "自己側載用 ${{ matrix.os }}。$(grep SELFTEST out.txt || echo 模擬器沒測到) $(cat relay.txt)"
         env: { GH_TOKEN: "${{ github.token }}" }
       - if: failure()
         run: gh release delete failed-${{ matrix.os }} --yes --cleanup-tag || true; (grep -E "error:|SELFTEST|FAILED" build.log out.txt | sort -u | head -60; tail -15 build.log) > notes.txt; gh release create failed-${{ matrix.os }} --prerelease --title "打包失敗" --notes-file notes.txt
