@@ -28,6 +28,8 @@ final class Places: NSObject, CLLocationManagerDelegate {
     ("高鐵", "南港", 25.0522, 121.6070), ("高鐵", "台北", 25.0478, 121.5170), ("高鐵", "板橋", 25.0143, 121.4640), ("高鐵", "桃園", 25.0130, 121.2149), ("高鐵", "新竹", 24.8081, 121.0404), ("高鐵", "苗栗", 24.6056, 120.8253),
     ("高鐵", "台中", 24.1120, 120.6160), ("高鐵", "彰化", 23.8744, 120.5747), ("高鐵", "雲林", 23.7363, 120.4165), ("高鐵", "嘉義", 23.4596, 120.3231), ("高鐵", "台南", 22.9249, 120.2857), ("高鐵", "左營", 22.6874, 120.3076),
     ("航廈", "一", 25.0806, 121.2386), ("航廈", "二", 25.0768, 121.2321)]
+  /// only used when the map has no answer. true: a railway station
+  private static let spare: [(String, Bool, Double, Double)] = [("花蓮", true, 23.9930, 121.6011), ("宜蘭", true, 24.7546, 121.7581), ("羅東", true, 24.6779, 121.7746), ("台東", true, 22.7937, 121.1232), ("基隆", true, 25.1317, 121.7393), ("基隆廟口", false, 25.1283, 121.7430)]
   static func byName(_ q: String) -> CLLocationCoordinate2D? {
     let hsr = q.range(of: "^(台灣)?高鐵.{0,3}站?$|^.{2}高鐵站?$|^高鐵.{2}站$", options: .regularExpression) != nil
     let air = q.range(of: "^(桃園|桃機|台灣桃園).{0,6}(第?[一二12])航(廈|站)$", options: .regularExpression) != nil
@@ -93,7 +95,9 @@ final class Places: NSObject, CLLocationManagerDelegate {
         if f >= 0 && ok(c) && score > (best?.0 ?? -100) { best = (score, c) }
       }
     }
-    return best?.1
+    if let best { return best.1 }
+    for (name, station, lat, lon) in Self.spare where station ? [name + "車站", name + "火車站", name + "站"].contains(q) : q.contains(name) { return CLLocationCoordinate2D(latitude: lat, longitude: lon) }
+    return nil
   }
   static func waze(_ c: CLLocationCoordinate2D) -> String { String(format: "waze://?ll=%.6f,%.6f&navigate=yes", c.latitude, c.longitude) }
 }
