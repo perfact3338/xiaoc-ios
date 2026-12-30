@@ -1,0 +1,40 @@
+name: build
+on: { push: {}, workflow_dispatch: {} }
+permissions: { contents: write }
+jobs:
+  ipa:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: get the open source name-spotting model and make the icon set
+        run: |
+          M=sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20; T=epoch-13-avg-2-chunk-16-left-64
+          curl -fsSL https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/$M.tar.bz2 | tar xj
+          mkdir ear; cp $M/encoder-$T.int8.onnx ear/enc.onnx; cp $M/decoder-$T.onnx ear/dec.onnx; cp $M/joiner-$T.int8.onnx ear/join.onnx; cp $M/tokens.txt ear/; ls -la ear
+          mkdir -p Assets.xcassets/AppIcon.appiconset; mv icon.png Assets.xcassets/AppIcon.appiconset/
+          echo '{"info":{"author":"xcode","version":1}}' > Assets.xcassets/Contents.json
+          echo '{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > Assets.xcassets/AppIcon.appiconset/Contents.json
+      - run: brew install xcodegen && xcodegen
+      - name: check the name spotter in the simulator
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          xcodebuild -project XiaoC.xcodeproj -scheme XiaoC -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' ARCHS=arm64 -derivedDataPath sim CODE_SIGNING_ALLOWED=NO build | tee -a build.log | grep -E "error|BUILD"
+          ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;print([x['udid'] for l in json.load(sys.stdin)['devices'].values() for x in l if 'iPhone' in x['name']][0])")
+          xcrun simctl boot $ID; xcrun simctl bootstatus $ID
+          xcrun simctl install $ID sim/Build/Products/Debug-iphonesimulator/XiaoC.app
+          SIMCTL_CHILD_SELFTEST=1 SIMCTL_CHILD_YES=$PWD/yes.wav SIMCTL_CHILD_NO=$PWD/no.wav xcrun simctl launch --console-pty $ID app.xiaoc.eartest 2>&1 | tee out.txt || true
+          grep "SELFTEST PASS" out.txt
+      - name: build for the phone
+        run: |
+          set -o pipefail
+          xcodebuild -project XiaoC.xcodeproj -scheme XiaoC -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath dev CODE_SIGNING_ALLOWED=NO build | tee -a build.log | grep -E "error|BUILD"
+          mkdir Payload && cp -R dev/Build/Products/Release-iphoneos/XiaoC.app Payload/ && zip -qr XiaoC.ipa Payload && ls -la XiaoC.ipa
+      - uses: actions/upload-artifact@v4
+        with: { name: XiaoC, path: XiaoC.ipa }
+      - run: gh release delete test --yes --cleanup-tag || true; gh release create test XiaoC.ipa --title "小c測試版" --notes "自己側載用的測試版。$(grep SELFTEST out.txt || echo 模擬器沒測到)"
+        env: { GH_TOKEN: "${{ github.token }}" }
+      - if: failure()
+        run: gh release delete failed --yes --cleanup-tag || true; (grep -E "error:|SELFTEST|FAILED" build.log out.txt | sort -u | head -60; tail -15 build.log) > notes.txt; gh release create failed --prerelease --title "打包失敗" --notes-file notes.txt
+        env: { GH_TOKEN: "${{ github.token }}" }
