@@ -227,7 +227,7 @@ final class Ear: NSObject, ObservableObject {
       act = (o["type"] ?? "", o["url"] ?? "", o["note"] ?? "")
       if act?.type == "navigate" {
         let what = o["what"] ?? ""; note = "說完就帶你去" + what
-        spot = maps == "waze" && !what.isEmpty ? Task { @MainActor in await self.places.find(what) } : nil     // found while she is still talking
+        spot = maps == "waze" && !what.isEmpty ? Task { @MainActor in await self.places.find(what, o["area"] ?? "") } : nil     // found while she is still talking
       }
       if act?.type == "play_music" { note = "說完就放" + (o["what"] ?? "歌") }
     }

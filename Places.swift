@@ -12,27 +12,59 @@ final class Places: NSObject, CLLocationManagerDelegate {
   func locationManager(_ m: CLLocationManager, didFailWithError e: Error) {}
   func locationManagerDidChangeAuthorization(_ m: CLLocationManager) { look() }
 
-  static let taiwan = MKCoordinateRegion(center: CLLocationCoordinate2D(latitude: 23.75, longitude: 120.95), span: MKCoordinateSpan(latitudeDelta: 3.6, longitudeDelta: 2.6))
   static func inTaiwan(_ c: CLLocationCoordinate2D) -> Bool { (21.8...26.5).contains(c.latitude) && (118.0...122.2).contains(c.longitude) }
-
-  /// near him first (a chain store, a street with a common name), then the whole island, then as a plain address
-  @MainActor func find(_ what: String) async -> CLLocationCoordinate2D? {
-    let q = what.replacingOccurrences(of: "臺", with: "台")
-    var tries = [Self.taiwan]
-    if let here, Self.inTaiwan(here.coordinate) { tries.insert(MKCoordinateRegion(center: here.coordinate, latitudinalMeters: 40000, longitudinalMeters: 40000), at: 0) }
-    var spare: CLLocationCoordinate2D?
-    for r in tries {
-      let s = MKLocalSearch.Request(); s.naturalLanguageQuery = q; s.region = r
-      guard let found = try? await MKLocalSearch(request: s).start().mapItems.filter({ Self.inTaiwan($0.placemark.coordinate) }), !found.isEmpty else { continue }
-      if let same = found.first(where: { Self.alike($0.name ?? "", q) }) { return same.placemark.coordinate }
-      spare = spare ?? found[0].placemark.coordinate
-    }
-    if let spare { return spare }
-    return try? await CLGeocoder().geocodeAddressString(q).map { $0.location?.coordinate }.compactMap { $0 }.first(where: Self.inTaiwan)
+  static func km(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D) -> Double { CLLocation(latitude: a.latitude, longitude: a.longitude).distance(from: CLLocation(latitude: b.latitude, longitude: b.longitude)) / 1000 }
+  /// middle of every county and city, and how far it reaches
+  private static let cities: [(String, Double, Double, Double)] = [
+    ("台北", 25.05, 121.54, 25), ("新北", 25.01, 121.55, 55), ("基隆", 25.13, 121.74, 18), ("桃園", 24.95, 121.25, 45), ("新竹", 24.77, 121.05, 45), ("苗栗", 24.52, 120.90, 45),
+    ("台中", 24.18, 120.72, 60), ("彰化", 23.98, 120.48, 40), ("南投", 23.88, 120.90, 65), ("雲林", 23.71, 120.40, 45), ("嘉義", 23.47, 120.50, 55), ("台南", 23.10, 120.28, 50),
+    ("高雄", 22.75, 120.42, 80), ("屏東", 22.45, 120.62, 75), ("宜蘭", 24.62, 121.70, 50), ("花蓮", 23.80, 121.45, 90), ("台東", 22.90, 121.10, 95), ("澎湖", 23.57, 119.58, 45), ("金門", 24.44, 118.35, 30), ("馬祖", 26.16, 119.95, 45)]
+  static func city(_ s: String) -> (at: CLLocationCoordinate2D, reach: Double)? {
+    let t = s.replacingOccurrences(of: "臺", with: "台")
+    return cities.compactMap { c in t.range(of: c.0).map { ($0.lowerBound, c) } }.min { $0.0 < $1.0 }.map { (CLLocationCoordinate2D(latitude: $0.1.1, longitude: $0.1.2), $0.1.3) }
   }
-  static func alike(_ a: String, _ b: String) -> Bool {
-    let f = { (s: String) in s.replacingOccurrences(of: "臺", with: "台").filter { $0.isLetter || $0.isNumber }.lowercased() }
-    let x = f(a), y = f(b); return !x.isEmpty && !y.isEmpty && (x.contains(y) || y.contains(x))
+  static func plain(_ s: String) -> String { s.replacingOccurrences(of: "臺", with: "台").filter { $0.isLetter || $0.isNumber }.lowercased() }
+  /// how well a place fits what he said; under zero is not the same place at all
+  static func fit(_ name: String, _ q: String, transit: Bool) -> Double {
+    let a = plain(name), b = plain(q); if a.isEmpty || b.isEmpty { return -1 }
+    let station = b.hasSuffix("站"), bus = transit && station ? 25.0 : 0
+    if a == b { return 100 + bus }
+    if station && (a.replacingOccurrences(of: "火車站", with: "車站") == b.replacingOccurrences(of: "火車站", with: "車站") || a == String(b.dropLast(2)) + "站" || a == String(b.dropLast(2)) || a + "車站" == b) { return 90 + bus }
+    if a.contains(b) { return 70 - Double(min(30, (a.count - b.count) * 2)) + bus }
+    if a.count >= 3 && b.contains(a) { return 45 - Double(min(30, (b.count - a.count) * 3)) + bus }
+    let short = cities.reduce(b) { $0.hasPrefix($1.0) ? String($0.dropFirst($1.0.count)) : $0 }        // "基隆長庚醫院" is on the map as "長庚醫院 基隆院區"
+    let hit = Double(Set(short).intersection(Set(a)).count) / Double(max(1, Set(short).count))
+    return hit >= 0.99 && short.count >= 2 ? 35 : hit >= 0.75 && short.count >= 4 ? 15 : -1
+  }
+
+  var notes: ((String) -> Void)?                                  // only for the test
+  /// what: the place. area: the county or city she thinks it is in
+  @MainActor func find(_ what: String, _ area: String = "") async -> CLLocationCoordinate2D? {
+    var q = what.replacingOccurrences(of: "臺", with: "台").trimmingCharacters(in: .whitespacesAndNewlines)
+    for w in ["離我最近的", "最近的", "附近的", "導航到", "帶我去"] where q.hasPrefix(w) && q.count > w.count + 1 { q.removeFirst(w.count) }
+    let town = Self.city(q) ?? Self.city(area), near = here.map(\.coordinate).flatMap { Self.inTaiwan($0) ? $0 : nil }
+    let ok = { (c: CLLocationCoordinate2D) in Self.inTaiwan(c) && (town.map { Self.km($0.at, c) < $0.reach } ?? true) }
+    if q.range(of: "[0-9０-９一二三四五六七八九十]+號", options: .regularExpression) != nil {                // a full address
+      let r = town.map { CLCircularRegion(center: $0.at, radius: $0.reach * 1000, identifier: "a") }
+      let full = Self.city(q) == nil ? area + q : q
+      if let m = try? await CLGeocoder().geocodeAddressString(full, in: r, preferredLocale: Locale(identifier: "zh_TW")), let c = m.compactMap({ $0.location?.coordinate }).first(where: ok) { return c }
+    }
+    var best: (Double, CLLocationCoordinate2D)?
+    var tries: [(String, CLLocationCoordinate2D, Double)] = []
+    if let town { tries.append((q, town.at, town.reach)) } else { if let near { tries.append((q, near, 25)) }; tries.append((q, CLLocationCoordinate2D(latitude: 23.75, longitude: 120.95), 200)) }
+    if q.hasSuffix("車站") && !q.hasSuffix("火車站"), let t = town { tries.append((String(q.dropLast(2)) + "火車站", t.at, t.reach)) }
+    for (text, at, reach) in tries {
+      let s = MKLocalSearch.Request(); s.naturalLanguageQuery = text; s.resultTypes = [.pointOfInterest, .address]
+      s.region = MKCoordinateRegion(center: at, latitudinalMeters: reach * 2000, longitudinalMeters: reach * 2000)
+      guard let items = try? await MKLocalSearch(request: s).start().mapItems else { notes?("  no answer for " + text); continue }
+      for (i, m) in items.prefix(15).enumerated() {
+        let c = m.placemark.coordinate, f = Self.fit(m.name ?? "", q, transit: m.pointOfInterestCategory == .publicTransport)
+        let score = f - Double(i) - (town == nil ? near.map { min(30, Self.km($0, c) / 4) } ?? 0 : 0)
+        if i < 6 { notes?(String(format: "  %@ | %.4f,%.4f | %.0f %@", m.name ?? "?", c.latitude, c.longitude, score, ok(c) ? "" : "x")) }
+        if f >= 0 && ok(c) && score > (best?.0 ?? -100) { best = (score, c) }
+      }
+    }
+    return best?.1
   }
   static func waze(_ c: CLLocationCoordinate2D) -> String { String(format: "waze://?ll=%.6f,%.6f&navigate=yes", c.latitude, c.longitude) }
 }

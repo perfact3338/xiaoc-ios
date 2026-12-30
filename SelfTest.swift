@@ -25,7 +25,7 @@ final class SelfTest {
     let t0 = Date(), y = "https://www.youtube.com/watch?v=abc"
 let g = Song(url: y, from: t0)
     check(g.link(g.second(t0 + 64)) == y + "&t=64s" && g.link(g.second(t0 + 5)) == y && g.link(g.second(t0 + 900)) == y, "song carries on")
-    check(Places.waze(.init(latitude: 24.1369, longitude: 120.685)) == "waze://?ll=24.136900,120.685000&navigate=yes" && Places.alike("臺中車站", "台中車站") && !Places.alike("臺中車站", "台南車站"), "waze link")
+    check(Places.waze(.init(latitude: 24.1369, longitude: 120.685)) == "waze://?ll=24.136900,120.685000&navigate=yes" , "waze link")
     Key.forTest = "test"; ear.relay = "http://127.0.0.1:8099"; ear.testing = true; ear.saveKey("test")
     check(ear.makeEars(), "models")
     Task { @MainActor in await self.talk() }
@@ -52,10 +52,16 @@ let g = Song(url: y, from: t0)
     await play(name + hush(1.3)); _ = await wait(8) { self.ear.state == .listen }
     await play(hush(0.4) + words + words + words + hush(1.2)); check(await wait(8) { self.ear.opened == ["https://www.youtube.com/watch?v=abcdefghijk"] }, "opens the song after she has spoken")
     check(ear.state == .rest, "and waits for her name again")
-    for (q, a, b) in [("台中車站", 24.137, 120.685), ("台南車站", 22.997, 120.212), ("逢甲夜市", 24.177, 120.645), ("基隆廟口", 25.128, 121.743), ("台北市信義區市府路1號", 25.0375, 121.5645)] {
-      let c = await ear.places.find(q); let far = c.map { hypot($0.latitude - a, $0.longitude - b) * 111 } ?? -1
-      say("place \(q) " + (c == nil ? "none" : String(format: "%.2f km off", far)))
+    ear.places.notes = { self.say($0) }
+    let spots: [(String, String, Double, Double, Double)] = [("台中車站", "", 24.137, 120.685, 1.0), ("台南車站", "", 22.997, 120.212, 1), ("高雄車站", "", 22.639, 120.302, 1), ("花蓮車站", "", 23.993, 121.601, 1), ("高鐵台中站", "", 24.112, 120.616, 1), ("逢甲夜市", "台中市", 24.177, 120.645, 1), ("基隆廟口", "", 25.128, 121.743, 1), ("台北101", "", 25.034, 121.5645, 1), ("桃園機場第二航廈", "", 25.077, 121.232, 2), ("台北市信義區市府路1號", "", 25.0375, 121.5645, 1), ("台中市西屯區台灣大道三段99號", "", 24.162, 120.647, 1), ("成大醫院", "台南市", 23.002, 120.219, 1), ("淡水老街", "新北市", 25.170, 121.440, 1.5), ("日月潭", "南投縣", 23.857, 120.916, 6), ("基隆長庚醫院", "", 25.121, 121.722, 1.5), ("七堵車站", "基隆市", 25.093, 121.713, 1)]
+    for (q, area, a, b, max) in spots {
+      say("place \(q)")
+      let c = await ear.places.find(q, area), far = c.map { Places.km($0, .init(latitude: a, longitude: b)) } ?? -1
+      check(far >= 0 && far <= max, "place \(q) " + String(format: "%.2f km", far))
+      try? await Task.sleep(nanoseconds: 700_000_000)
     }
+    ear.places.notes = nil
+    say("now the way")
     await play(hush(1) + name + hush(1.3)); _ = await wait(8) { self.ear.state == .listen }
     ear.opened = []; await play(hush(0.4) + words + words + words + words + words + hush(1.2)); _ = await wait(15) { !self.ear.opened.isEmpty }
     check((ear.opened.first ?? "").hasPrefix("waze://?ll="), "leads the way with Waze: " + (ear.opened.first ?? "nothing"))
