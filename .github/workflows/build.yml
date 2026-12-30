@@ -18,6 +18,8 @@ jobs:
           echo '{"info":{"author":"xcode","version":1}}' > Assets.xcassets/Contents.json
           echo '{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > Assets.xcassets/AppIcon.appiconset/Contents.json
           echo '{"images":[{"filename":"icon.png","idiom":"universal"}],"info":{"author":"xcode","version":1}}' > Assets.xcassets/xiaoc.imageset/Contents.json
+          for f in idle think wave hop laugh shrug cheer pout shock sleepy look dance thumb nod facepalm; do curl -fsSL -o stage/art/$f.mp4 https://raw.githubusercontent.com/perfact3338/xiaoc-desktop/v1.5.2/art/$f.mp4; done
+          for f in head.webp face.webp bangs.png pose.bin; do curl -fsSL -o stage/art/$f https://raw.githubusercontent.com/perfact3338/xiaoc-desktop/v1.5.2/art/$f; done; ls -la stage stage/art
       - run: brew install xcodegen && xcodegen
       - name: check the name spotter in the simulator
         continue-on-error: true
@@ -29,6 +31,7 @@ jobs:
           xcrun simctl install $ID sim/Build/Products/Debug-iphonesimulator/XiaoC.app
           python3 relay.py > relay.txt & 
           sleep 1
+          (for i in $(seq 1 14); do sleep 5; xcrun simctl io $ID screenshot shot$i.png; done) > /dev/null 2>&1 &
           SIMCTL_CHILD_SELFTEST=1 SIMCTL_CHILD_YES=$PWD/yes.wav SIMCTL_CHILD_NO=$PWD/no.wav SIMCTL_CHILD_WORDS=$PWD/words.wav xcrun simctl launch --console-pty $ID app.xiaoc.eartest 2>&1 | tee out.txt || true
           cat relay.txt
           grep "SELFTEST PASS" out.txt
@@ -39,7 +42,7 @@ jobs:
           mkdir Payload && cp -R dev/Build/Products/Release-iphoneos/XiaoC.app Payload/ && zip -qr XiaoC.ipa Payload && ls -la XiaoC.ipa
       - uses: actions/upload-artifact@v4
         with: { name: "XiaoC-${{ matrix.os }}", path: XiaoC.ipa }
-      - run: gh release delete test-${{ matrix.os }} --yes --cleanup-tag || true; gh release create test-${{ matrix.os }} XiaoC.ipa --title "小c 1.0" --notes "自己側載用 ${{ matrix.os }}。$(grep SELFTEST out.txt || echo 模擬器沒測到) $(cat relay.txt)"
+      - run: gh release delete test-${{ matrix.os }} --yes --cleanup-tag || true; ls shot*.png > /dev/null 2>&1 && python3 -c "import glob;print(len(glob.glob('shot*.png')))"; zip -qj shots.zip shot*.png || touch shots.zip; gh release create test-${{ matrix.os }} XiaoC.ipa shots.zip --title "小c 1.1" --notes "自己側載用 ${{ matrix.os }}。$(grep SELFTEST out.txt || echo 模擬器沒測到) $(cat relay.txt)"
         env: { GH_TOKEN: "${{ github.token }}" }
       - if: failure()
         run: gh release delete failed-${{ matrix.os }} --yes --cleanup-tag || true; (grep -E "error:|SELFTEST|FAILED" build.log out.txt | sort -u | head -60; tail -15 build.log) > notes.txt; gh release create failed-${{ matrix.os }} --prerelease --title "打包失敗" --notes-file notes.txt
