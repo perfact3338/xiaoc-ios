@@ -7,7 +7,7 @@ final class Ear: NSObject, ObservableObject {
   @Published var on = false
   @Published var level: Float = 0
   @Published var count = 0
-  @Published var note = "按「開始聽」"
+  @Published var note = "麥克風關著"
   @Published var he = ""
   @Published var she = ""
   @Published var state = State.off
@@ -21,6 +21,11 @@ final class Ear: NSObject, ObservableObject {
   @AppStorage("auto") var auto = true
   @AppStorage("leave") var leave = true
   @AppStorage("relay") var relay = ""
+  @AppStorage("hop") var hop = false                  // open maps and YouTube through his Shortcut, which comes back here
+  @AppStorage("hopName") var hopName = "小c帶路"
+  @AppStorage("bright") var bright = true
+  let show = Show()                                   // the page with her on it
+  var opened: [String] = []
 
   private var engine = AVAudioEngine()
   private var ears: Listener?
@@ -29,7 +34,7 @@ final class Ear: NSObject, ObservableObject {
   private let plain = AVSpeechSynthesizer()          // the phone's own voice, only for "no network" and the like
   private let voice = Voice()
   private var ask: Ask?
-  private var act: (type: String, url: String)?
+  private var act: (type: String, url: String, note: String)?
   private var turns = 0, nudged = false, missed = 0, ducked = false, inCar = false, gone: Timer?, lastLine = -1, asked = Date(), firstSound = true, lastKind = ""
   var testing = false
   private var beat: Timer?
@@ -41,6 +46,7 @@ final class Ear: NSObject, ObservableObject {
 
   override init() {
     super.init()
+    voice.onSound = { [weak self] in self?.show.sound($0) }
     UIDevice.current.isBatteryMonitoringEnabled = true
     voice.log = { [weak self] in self?.log($0) }
     if let s = try? String(contentsOf: logFile, encoding: .utf8) { lines = s.split(separator: "\n").suffix(200).map(String.init) }
@@ -130,7 +136,7 @@ final class Ear: NSObject, ObservableObject {
     ask?.cancel(); ask = nil; voice.stop(); quieter(false); gone?.invalidate(); gone = nil; inCar = false; state = .off; he = ""; she = ""
     beat?.invalidate(); beat = nil; tries = 0; on = false; engine.stop(); engine.inputNode.removeTap(onBus: 0)
     try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-    note = "停了"; level = 0; log("停止 電量 \(battery) 共聽到 \(count) 次")
+    note = "麥克風關著"; level = 0; awake(); log("停止 電量 \(battery) 共聽到 \(count) 次")
   }
 
   // MARK: sound
@@ -167,8 +173,8 @@ final class Ear: NSObject, ObservableObject {
   private var place: String { UIApplication.shared.applicationState == .active ? "開著" : (UIApplication.shared.isProtectedDataAvailable ? "背景" : "鎖定") }
   private func set(_ f: @escaping (Listener) -> Void) { work.async { [self] in if let ears { f(ears) } } }
 
-  private func rest() { ask?.cancel(); ask = nil; act = nil; state = .rest; note = "在聽，喊「小C」"; set { $0.idle() }; quieter(false) }
-  private func listen(_ kind: String) { state = .listen; note = "我在聽…"; set { $0.listen(kind, 7) } }
+  private func rest() { ask?.cancel(); ask = nil; act = nil; state = .rest; note = "喊「小C」就能聊"; set { $0.idle() }; quieter(false) }
+  private func listen(_ kind: String) { state = .listen; note = "我在聽"; set { $0.listen(kind, 7) } }
 
   /// she was only called by name: one of her short answers, kept on this phone, then his turn
   private func answer() {
@@ -176,20 +182,19 @@ final class Ear: NSObject, ObservableObject {
     var i = Int.random(in: 0..<Lines.all.count); if i == lastLine { i = (i + 1) % Lines.all.count }; lastLine = i
     state = .talk
     guard let d = Lines.sound(i) else { fetchLines(); say("怎麼了？"); DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { if self.state == .talk { self.listen("after") } }; return }
-    she = Lines.all[i]
-    voice.begin { [weak self] in DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { if self?.state == .talk { self?.listen("after") } } }
+    she = Lines.all[i]; note = "點她就停"; show.begin(""); show.text(she)
+    voice.begin { [weak self] in self?.show.end(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { if self?.state == .talk { self?.listen("after") } } }
     voice.add(d); voice.close()
   }
 
   private func send(_ kind: String, _ x: [Float]) {
     guard hasKey, !relay.isEmpty else { say("先到設定填中繼站和通關密碼。"); return rest() }
-    lastKind = kind; state = .think; note = "想一下…"; act = nil; asked = Date(); firstSound = true; set { $0.busy() }
-    let open = UIApplication.shared.applicationState == .active
+    lastKind = kind; state = .think; note = "想一下"; act = nil; asked = Date(); firstSound = true; set { $0.busy() }
     let a = Ask(); ask = a
     a.onHead = { [weak self] status, h in self?.head(status, h, kind) }
     a.onFrame = { [weak self] k, d in self?.frame(k, d) }
     a.onEnd = { [weak self, weak a] why in guard let self, self.ask === a else { return }; self.ask = nil; self.ended(why) }
-    a.go(relay, pack(["kind": kind, "phone": open ? "open" : "locked", "car": inCar, "look": false, "chat": turns > 0], pcm16(x)))
+    a.go(relay, pack(["kind": kind, "phone": ["開著": "open", "背景": "away"][place] ?? "locked", "car": inCar, "look": false, "chat": turns > 0], pcm16(x)))
   }
 
   private func head(_ status: Int, _ h: HTTPURLResponse, _ kind: String) {
@@ -198,7 +203,7 @@ final class Ear: NSObject, ObservableObject {
       he = user; she = ""
       if wantsStop(user) { log("他說停"); return rest() }
       let v = h.value(forHTTPHeaderField: "X-Voice") ?? ""; if !v.isEmpty && v != Lines.voice { DispatchQueue.main.asyncAfter(deadline: .now() + 6) { self.fetchLines() } }
-      state = .talk; note = "點這裡或喊「小C」可以打斷"; voice.begin { [weak self] in self?.finished() }
+      state = .talk; note = "點她就停"; show.begin(h.value(forHTTPHeaderField: "X-Mood") ?? ""); voice.begin { [weak self] in self?.finished() }
       return
     }
     log("回應 \(status) \(h.value(forHTTPHeaderField: "X-Why") ?? "") \(h.value(forHTTPHeaderField: "X-Error") ?? "")"); ask?.cancel(); ask = nil
@@ -210,9 +215,13 @@ final class Ear: NSObject, ObservableObject {
   }
 
   private func frame(_ kind: Character, _ d: Data) {
-    if kind == "T" { she = String(decoding: d, as: UTF8.self) }
+    if kind == "T" { she = String(decoding: d, as: UTF8.self); show.text(she) }
     if kind == "A" { if firstSound { firstSound = false; log("回話 \(String(format: "%.1f", Date().timeIntervalSince(asked))) 秒 \(inCar ? "車上" : "") \(place)") }; voice.add(d) }
-    if kind == "U", let o = try? JSONSerialization.jsonObject(with: d) as? [String: String] { act = (o["type"] ?? "", o["url"] ?? "") }
+    if kind == "U", let o = try? JSONSerialization.jsonObject(with: d) as? [String: String] {
+      act = (o["type"] ?? "", o["url"] ?? "", o["note"] ?? "")
+      if act?.type == "navigate" { note = "說完就開 Google 地圖" }
+      if act?.type == "play_music" { note = "說完就放" + (o["what"] ?? "歌") }
+    }
   }
   private func ended(_ why: String?) {
     if let why, firstSound { log("沒連上：" + why); voice.stop(); say("網路不太順，等一下再叫我。"); return rest() }
@@ -220,14 +229,30 @@ final class Ear: NSObject, ObservableObject {
   }
 
   private func finished() {                                      // she has said everything
-    turns += 1; missed = 0
+    turns += 1; missed = 0; show.end()
     if let a = act {
-      act = nil; log("動作 " + a.type)
-      if a.type == "navigate", let u = URL(string: a.url), UIApplication.shared.applicationState == .active { UIApplication.shared.open(u) }
-      return rest()
+      act = nil; log("動作 " + a.type + (a.note.isEmpty || a.note == "ok" ? "" : " " + a.note)); rest()
+      if a.type != "end_chat", !a.url.isEmpty { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { self.go(a.url) } }      // the music is back at full volume first
+      return
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { if self.state == .talk { self.listen(self.lastKind == "silence" ? "after" : "follow") } }
   }
+  /// Google Maps or YouTube. iOS allows this only while this app is the one on the screen
+  func go(_ url: String) {
+    guard let u = URL(string: url) else { return }
+    if testing { opened.append(url); return }
+    guard UIApplication.shared.applicationState == .active else { return log("沒開成：畫面不在小c") }
+    if hop, !hopName.isEmpty {
+      var c = URLComponents(string: "shortcuts://run-shortcut")!
+      c.queryItems = [URLQueryItem(name: "name", value: hopName), URLQueryItem(name: "input", value: "text"), URLQueryItem(name: "text", value: url)]
+      c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+      if let s = c.url { return UIApplication.shared.open(s) { ok in if !ok { self.log("捷徑打不開，直接開"); self.straight(u) } } }
+    }
+    straight(u)
+  }
+  private func straight(_ u: URL) { UIApplication.shared.open(u, options: [.universalLinksOnly: true]) { ok in if !ok { UIApplication.shared.open(u) } } }
+  /// in the car the screen stays on, otherwise the phone locks and nothing can be opened
+  func awake() { UIApplication.shared.isIdleTimerDisabled = on && bright && inCar }
   private func silence() {
     // called and then nothing: she says once that she is there. In the middle of a chat she simply goes quiet; calling her again is easy
     if turns == 0 && !nudged { nudged = true; send("silence", []); turns = -1 } else { rest() }
@@ -256,9 +281,9 @@ final class Ear: NSObject, ObservableObject {
   private func showRoute() { let r = AVAudioSession.sharedInstance().currentRoute; car(r); route = "收音:" + (r.inputs.first?.portName ?? "無") + " 播放:" + (r.outputs.first?.portName ?? "無") }
   private func car(_ r: AVAudioSessionRouteDescription) {
     let now = (r.outputs + r.inputs).contains { $0.portType == .carAudio || $0.portType == .bluetoothHFP }
-    if now { if !inCar { log("上車 " + (r.outputs.first?.portType.rawValue ?? "")) }; inCar = true; gone?.invalidate(); gone = nil; return }
+    if now { if !inCar { log("上車 " + (r.outputs.first?.portType.rawValue ?? "")) }; inCar = true; gone?.invalidate(); gone = nil; awake(); return }
     guard inCar, gone == nil, on else { return }
-    gone = Timer.scheduledTimer(withTimeInterval: 90, repeats: false) { [weak self] _ in guard let self, self.on else { return }; self.gone = nil; self.inCar = false; self.log("下車了"); if self.leave { self.stop() } }
+    gone = Timer.scheduledTimer(withTimeInterval: 90, repeats: false) { [weak self] _ in guard let self, self.on else { return }; self.gone = nil; self.inCar = false; self.awake(); self.log("下車了"); if self.leave { self.stop() } }
   }
   @objc private func engineChanged() { DispatchQueue.main.async { self.voice.lost(); if self.on && !self.engine.isRunning { self.log("聲音裝置變了"); self.begin(first: false) } } }
   @objc private func servicesReset() { DispatchQueue.main.async { if self.on { self.log("系統重設聲音"); self.begin(first: false) } } }
@@ -267,7 +292,7 @@ final class Ear: NSObject, ObservableObject {
     let t = (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
     DispatchQueue.main.async { [self] in
       guard on else { return }
-      if t == .began { log("被打斷（來電、Siri 或別的 App）"); ask?.cancel(); ask = nil; voice.stop(); ducked = false; state = .rest; set { $0.idle() }; note = "暫時被打斷" } else { log("打斷結束"); note = "在聽，喊「小C」"; begin(first: false) }
+      if t == .began { log("被打斷（來電、Siri 或別的 App）"); ask?.cancel(); ask = nil; voice.stop(); ducked = false; state = .rest; set { $0.idle() }; note = "暫時被打斷" } else { log("打斷結束"); note = "喊「小C」就能聊"; begin(first: false) }
     }
   }
   @objc private func away() { if on { log("切到背景") } }

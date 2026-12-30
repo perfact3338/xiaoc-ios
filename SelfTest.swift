@@ -2,8 +2,9 @@ import Foundation
 
 /// Used only when the app is built: made-up recordings go through the whole conversation against a pretend relay.
 final class SelfTest {
+  static let on = ProcessInfo.processInfo.environment["SELFTEST"] != nil
   static let shared = SelfTest()
-  private let ear = Ear()
+  let ear = Ear()
   private func say(_ s: String) { FileHandle.standardError.write(Data(("SELFTEST " + s + "\n").utf8)) }
   private func wav(_ k: String) -> [Float] {
     guard let d = FileManager.default.contents(atPath: ProcessInfo.processInfo.environment[k] ?? "") else { return [] }
@@ -30,6 +31,7 @@ final class SelfTest {
   @MainActor private func wait(_ s: Double, _ f: () -> Bool) async -> Bool { for _ in 0..<Int(s * 20) { if f() { return true }; try? await Task.sleep(nanoseconds: 50_000_000) }; return f() }
   @MainActor private func talk() async {
     let name = wav("YES"), words = wav("WORDS")
+    check(await wait(60) { self.ear.show.all || !self.ear.show.failed.isEmpty } && ear.show.failed.isEmpty, "her page and films " + ear.show.failed)
     check(!name.isEmpty && !words.isEmpty, "sounds")
     check(await wait(8) { !Lines.voice.isEmpty }, "short lines fetched")
     await play(hush(1) + wav("NO") + hush(1)); check(ear.count == 0, "other words leave her quiet")
@@ -43,6 +45,9 @@ final class SelfTest {
     await play(name + hush(1.3)); _ = await wait(8) { self.ear.state == .listen }
     await play(hush(7.6)); check(await wait(8) { self.ear.she == "慢慢想，我在。" }, "a line when he says nothing")
     _ = await wait(8) { self.ear.state == .listen }; await play(hush(7.6)); check(ear.state == .rest, "then quiet")
+    await play(name + hush(1.3)); _ = await wait(8) { self.ear.state == .listen }
+    await play(hush(0.4) + words + words + words + hush(1.2)); check(await wait(8) { self.ear.opened == ["https://www.youtube.com/watch?v=abcdefghijk"] }, "opens the song after she has spoken")
+    check(ear.state == .rest, "and waits for her name again")
     say(bad == 0 ? "PASS" : "FAIL \(bad)"); exit(bad == 0 ? 0 : 1)
   }
 }

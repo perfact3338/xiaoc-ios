@@ -7,6 +7,7 @@ final class Voice {
   private var waiting = 0, closed = false, odd = Data(), held = Data(), turn = 0, started = false
   var onDone: (() -> Void)?
   var log: ((String) -> Void)?
+  var onSound: ((Data) -> Void)?
   var speaking: Bool { onDone != nil }
 
   private func ready() -> Bool {
@@ -28,6 +29,7 @@ final class Voice {
     guard n > 0, ready(), let b = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(n)), let o = b.floatChannelData else { return }
     b.frameLength = AVAudioFrameCount(n)
     d.withUnsafeBytes { p in for i in 0..<n { o[0][i] = Float(Int16(littleEndian: p.loadUnaligned(fromByteOffset: i * 2, as: Int16.self))) / 32768 } }
+    onSound?(d)
     waiting += 1; let mine = turn
     node.scheduleBuffer(b, completionCallbackType: .dataPlayedBack) { [weak self] _ in DispatchQueue.main.async { guard let self, self.turn == mine else { return }; self.waiting -= 1; self.check() } }
     if !node.isPlaying { node.play() }
