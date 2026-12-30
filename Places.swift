@@ -23,6 +23,18 @@ final class Places: NSObject, CLLocationManagerDelegate {
     let t = s.replacingOccurrences(of: "臺", with: "台")
     return cities.compactMap { c in t.range(of: c.0).map { ($0.lowerBound, c) } }.min { $0.0 < $1.0 }.map { (CLLocationCoordinate2D(latitude: $0.1.1, longitude: $0.1.2), $0.1.3) }
   }
+  /// places the map does not find by the name people use
+  private static let known: [(String, String, Double, Double)] = [
+    ("高鐵", "南港", 25.0522, 121.6070), ("高鐵", "台北", 25.0478, 121.5170), ("高鐵", "板橋", 25.0143, 121.4640), ("高鐵", "桃園", 25.0130, 121.2149), ("高鐵", "新竹", 24.8081, 121.0404), ("高鐵", "苗栗", 24.6056, 120.8253),
+    ("高鐵", "台中", 24.1120, 120.6160), ("高鐵", "彰化", 23.8744, 120.5747), ("高鐵", "雲林", 23.7363, 120.4165), ("高鐵", "嘉義", 23.4596, 120.3231), ("高鐵", "台南", 22.9249, 120.2857), ("高鐵", "左營", 22.6874, 120.3076),
+    ("航廈", "一", 25.0806, 121.2386), ("航廈", "二", 25.0768, 121.2321)]
+  static func byName(_ q: String) -> CLLocationCoordinate2D? {
+    let hsr = q.range(of: "^(台灣)?高鐵.{0,3}站?$|^.{2}高鐵站?$|^高鐵.{2}站$", options: .regularExpression) != nil
+    let air = q.range(of: "^(桃園|桃機|台灣桃園).{0,6}(第?[一二12])航(廈|站)$", options: .regularExpression) != nil
+    guard hsr || air else { return nil }
+    let t = air ? q.replacingOccurrences(of: "1", with: "一").replacingOccurrences(of: "2", with: "二") : q
+    return known.first { (air ? $0.0 == "航廈" : $0.0 == "高鐵") && t.contains($0.1) }.map { CLLocationCoordinate2D(latitude: $0.2, longitude: $0.3) }
+  }
   static func plain(_ s: String) -> String { s.replacingOccurrences(of: "臺", with: "台").filter { $0.isLetter || $0.isNumber }.lowercased() }
   /// how well a place fits what he said; under zero is not the same place at all
   static func fit(_ name: String, _ q: String, transit: Bool) -> Double {
@@ -32,6 +44,7 @@ final class Places: NSObject, CLLocationManagerDelegate {
     if station && (a.replacingOccurrences(of: "火車站", with: "車站") == b.replacingOccurrences(of: "火車站", with: "車站") || a == String(b.dropLast(2)) + "站" || a == String(b.dropLast(2)) || a + "車站" == b) { return 90 + bus }
     if a.contains(b) { return 70 - Double(min(30, (a.count - b.count) * 2)) + bus }
     if a.count >= 3 && b.contains(a) { return 45 - Double(min(30, (b.count - a.count) * 3)) + bus }
+    if station { return -1 }
     let short = cities.reduce(b) { $0.hasPrefix($1.0) ? String($0.dropFirst($1.0.count)) : $0 }        // "基隆長庚醫院" is on the map as "長庚醫院 基隆院區"
     let hit = Double(Set(short).intersection(Set(a)).count) / Double(max(1, Set(short).count))
     return hit >= 0.99 && short.count >= 2 ? 35 : hit >= 0.75 && short.count >= 4 ? 15 : -1
@@ -44,15 +57,31 @@ final class Places: NSObject, CLLocationManagerDelegate {
     for w in ["離我最近的", "最近的", "附近的", "導航到", "帶我去"] where q.hasPrefix(w) && q.count > w.count + 1 { q.removeFirst(w.count) }
     let town = Self.city(q) ?? Self.city(area), near = here.map(\.coordinate).flatMap { Self.inTaiwan($0) ? $0 : nil }
     let ok = { (c: CLLocationCoordinate2D) in Self.inTaiwan(c) && (town.map { Self.km($0.at, c) < $0.reach } ?? true) }
-    if q.range(of: "[0-9０-９一二三四五六七八九十]+號", options: .regularExpression) != nil {                // a full address
-      let r = town.map { CLCircularRegion(center: $0.at, radius: $0.reach * 1000, identifier: "a") }
-      let full = Self.city(q) == nil ? area + q : q
-      if let m = try? await CLGeocoder().geocodeAddressString(full, in: r, preferredLocale: Locale(identifier: "zh_TW")), let c = m.compactMap({ $0.location?.coordinate }).first(where: ok) { return c }
+    if let c = Self.byName(q) { return c }
+    if let n = q.range(of: "[0-9０-９之-]+號", options: .regularExpression) {                                   // a full address: street and number have to be the ones he said
+      let number = String(q[n]).applyingTransform(.fullwidthToHalfwidth, reverse: false)?.filter { $0.isNumber } ?? "", full = Self.city(q) == nil ? area + q : q
+      var all: [CLPlacemark] = []
+      if let m = try? await CLGeocoder().geocodeAddressString(full, in: town.map { CLCircularRegion(center: $0.at, radius: $0.reach * 1000, identifier: "a") }, preferredLocale: Locale(identifier: "zh_TW")) { all += m }
+      for t in [full, "台灣" + full] {
+        let s = MKLocalSearch.Request(); s.naturalLanguageQuery = t; s.resultTypes = .address
+        if let town { s.region = MKCoordinateRegion(center: town.at, latitudinalMeters: town.reach * 2000, longitudinalMeters: town.reach * 2000) }
+        if let r = try? await MKLocalSearch(request: s).start() { all += r.mapItems.map(\.placemark) }
+      }
+      var street: CLLocationCoordinate2D?
+      for p in all {
+        guard let c = p.location?.coordinate else { continue }
+        let road = (p.thoroughfare ?? "").replacingOccurrences(of: "臺", with: "台"), no = (p.subThoroughfare ?? "").filter { $0.isNumber }
+        notes?(String(format: "  %@ %@ %@ | %.4f,%.4f %@", p.locality ?? "?", road, no, c.latitude, c.longitude, ok(c) ? "" : "x"))
+        guard ok(c), !road.isEmpty, q.contains(road) else { continue }
+        if no == number && (!q.contains("巷") || road.contains("巷") || (p.name ?? "").contains("巷")) { return c }
+        street = street ?? c
+      }
+      if let street { return street }
     }
     var best: (Double, CLLocationCoordinate2D)?
     var tries: [(String, CLLocationCoordinate2D, Double)] = []
     if let town { tries.append((q, town.at, town.reach)) } else { if let near { tries.append((q, near, 25)) }; tries.append((q, CLLocationCoordinate2D(latitude: 23.75, longitude: 120.95), 200)) }
-    if q.hasSuffix("車站") && !q.hasSuffix("火車站"), let t = town { tries.append((String(q.dropLast(2)) + "火車站", t.at, t.reach)) }
+    if q.hasSuffix("車站") && !q.hasSuffix("火車站"), let t = town { tries.append((String(q.dropLast(2)) + "火車站", t.at, t.reach)); tries.append((String(q.dropLast(2)) + "站", t.at, t.reach)) }
     for (text, at, reach) in tries {
       let s = MKLocalSearch.Request(); s.naturalLanguageQuery = text; s.resultTypes = [.pointOfInterest, .address]
       s.region = MKCoordinateRegion(center: at, latitudinalMeters: reach * 2000, longitudinalMeters: reach * 2000)
