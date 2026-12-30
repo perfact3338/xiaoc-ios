@@ -3,7 +3,8 @@ on: { push: {}, workflow_dispatch: {} }
 permissions: { contents: write }
 jobs:
   ipa:
-    runs-on: macos-latest
+    strategy: { fail-fast: false, matrix: { os: [macos-latest, macos-15-intel] } }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -20,7 +21,7 @@ jobs:
         continue-on-error: true
         run: |
           set -o pipefail
-          xcodebuild -project XiaoC.xcodeproj -scheme XiaoC -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' ARCHS=arm64 -derivedDataPath sim CODE_SIGNING_ALLOWED=NO build | tee -a build.log | grep -E "error|BUILD"
+          xcodebuild -project XiaoC.xcodeproj -scheme XiaoC -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' ARCHS=$(uname -m) -derivedDataPath sim CODE_SIGNING_ALLOWED=NO build | tee -a build.log | grep -E "error|BUILD"
           ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;print([x['udid'] for l in json.load(sys.stdin)['devices'].values() for x in l if 'iPhone' in x['name']][0])")
           xcrun simctl boot $ID; xcrun simctl bootstatus $ID
           xcrun simctl install $ID sim/Build/Products/Debug-iphonesimulator/XiaoC.app
@@ -32,9 +33,9 @@ jobs:
           xcodebuild -project XiaoC.xcodeproj -scheme XiaoC -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath dev CODE_SIGNING_ALLOWED=NO build | tee -a build.log | grep -E "error|BUILD"
           mkdir Payload && cp -R dev/Build/Products/Release-iphoneos/XiaoC.app Payload/ && zip -qr XiaoC.ipa Payload && ls -la XiaoC.ipa
       - uses: actions/upload-artifact@v4
-        with: { name: XiaoC, path: XiaoC.ipa }
-      - run: gh release delete test --yes --cleanup-tag || true; gh release create test XiaoC.ipa --title "小c測試版" --notes "自己側載用的測試版。$(grep SELFTEST out.txt || echo 模擬器沒測到)"
+        with: { name: "XiaoC-${{ matrix.os }}", path: XiaoC.ipa }
+      - run: gh release delete test-${{ matrix.os }} --yes --cleanup-tag || true; gh release create test-${{ matrix.os }} XiaoC.ipa --title "小c測試版" --notes "自己側載用的測試版 ${{ matrix.os }}。$(grep SELFTEST out.txt || echo 模擬器沒測到)"
         env: { GH_TOKEN: "${{ github.token }}" }
       - if: failure()
-        run: gh release delete failed --yes --cleanup-tag || true; (grep -E "error:|SELFTEST|FAILED" build.log out.txt | sort -u | head -60; tail -15 build.log) > notes.txt; gh release create failed --prerelease --title "打包失敗" --notes-file notes.txt
+        run: gh release delete failed-${{ matrix.os }} --yes --cleanup-tag || true; (grep -E "error:|SELFTEST|FAILED" build.log out.txt | sort -u | head -60; tail -15 build.log) > notes.txt; gh release create failed-${{ matrix.os }} --prerelease --title "打包失敗" --notes-file notes.txt
         env: { GH_TOKEN: "${{ github.token }}" }
