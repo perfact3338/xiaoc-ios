@@ -15,6 +15,7 @@ targets:
       - Net.swift
       - SelfTest.swift
       - Stage.swift
+      - Places.swift
       - Assets.xcassets
       - { path: ear, type: folder }
       - { path: stage, type: folder }
@@ -23,8 +24,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.xiaoc.eartest
-        MARKETING_VERSION: "1.1"
-        CURRENT_PROJECT_VERSION: "3"
+        MARKETING_VERSION: "1.2"
+        CURRENT_PROJECT_VERSION: "4"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -36,6 +37,8 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSMicrophoneUsageDescription: 用來聽你有沒有叫「小C」，這部分只在手機裡辨認。叫了她之後你說的話，會傳到你自己的中繼站。
+        NSLocationWhenInUseUsageDescription: 你說要去某家店時，用來找離你最近的那一間。位置不會傳到中繼站。
+        LSApplicationQueriesSchemes: [waze]
         UIBackgroundModes: [audio]
         UILaunchScreen: {}
         UIFileSharingEnabled: true

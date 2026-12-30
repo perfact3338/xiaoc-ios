@@ -24,13 +24,15 @@ struct Setup: View {
           Button("存起來") { if !key.isEmpty { ear.saveKey(key); key = "" } else { ear.fetchLines() } }.disabled(ear.relay.isEmpty || (key.isEmpty && !ear.hasKey))
         } header: { Text("連到小c") } footer: { Text("跟手機網頁版設定裡填的一樣。密碼只存在這支手機的鑰匙圈。") }
         Section {
+          Picker("導航用", selection: $ear.maps) { Text("Waze").tag("waze"); Text("Google 地圖").tag("google") }
+          Toggle("導航完歌停了就接著放", isOn: $ear.resume)
           Toggle("開完自動跳回小c", isOn: $ear.hop)
           if ear.hop { TextField("捷徑名稱", text: $ear.hopName).autocorrectionDisabled() }
           DisclosureGroup("第一次要先做這個捷徑") {
-            Text("1. 打開「捷徑」App，按右上角 ＋，名稱改成「\(ear.hopName)」。\n2. 加入「打開 URL」，網址欄位選「捷徑輸入」。\n3. 加入「等待」，改成 4 秒。\n4. 加入「打開 App」，選「小c」。\n5. 回到這裡打開上面的開關，按「試一次」。iPhone 問要不要允許，選「永遠允許」。").font(.footnote)
+            Text("1. 打開「捷徑」App，按右上角 ＋，名稱改成「\(ear.hopName)」。\n2. 加入「打開 URL」，網址欄位選「捷徑輸入」。\n3. 加入「等待」，改成 8 秒。\n4. 加入「打開 App」，選「小c」。\n5. 回到這裡打開上面的開關，按「試一次」。iPhone 問要不要允許，選「永遠允許」。").font(.footnote)
           }
-          Button("試一次") { dismiss(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { ear.go("https://www.google.com/maps") } }
-        } header: { Text("導航和音樂") } footer: { Text("畫面停在小c時，她才開得了 Google 地圖和 YouTube。") }
+          Button("試一次") { dismiss(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { ear.go(ear.maps == "waze" ? "waze://" : "https://www.google.com/maps") } }
+        } header: { Text("導航和音樂") } footer: { Text("畫面停在小c時，她才開得了導航和 YouTube。Waze 改地址不用按，Google 地圖要。") }
         Section {
           Toggle("打開 App 就開始聽", isOn: $ear.auto)
           Toggle("離開車子就自動關麥克風", isOn: $ear.leave)

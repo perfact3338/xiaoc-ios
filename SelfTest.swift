@@ -22,6 +22,10 @@ final class SelfTest {
     let a = f.add(one.prefix(4)), b = f.add(one.dropFirst(4) + one)
     check(a.isEmpty && b.count == 2 && b[1].body == Data("abc".utf8) && b[0].kind == "T", "frames")
     check(wantsStop("好了，可以了。") && wantsStop("先這樣") && !wantsStop("吃飽好了，我們去哪") && !wantsStop("要停在哪裡？"), "stop words")
+    let t0 = Date(), y = "https://www.youtube.com/watch?v=abc"
+let g = Song(url: y, from: t0)
+    check(g.link(g.second(t0 + 64)) == y + "&t=64s" && g.link(g.second(t0 + 5)) == y && g.link(g.second(t0 + 900)) == y, "song carries on")
+    check(Places.waze(.init(latitude: 24.1369, longitude: 120.685)) == "waze://?ll=24.136900,120.685000&navigate=yes" && Places.alike("臺中車站", "台中車站") && !Places.alike("臺中車站", "台南車站"), "waze link")
     Key.forTest = "test"; ear.relay = "http://127.0.0.1:8099"; ear.testing = true; ear.saveKey("test")
     check(ear.makeEars(), "models")
     Task { @MainActor in await self.talk() }
@@ -48,6 +52,13 @@ final class SelfTest {
     await play(name + hush(1.3)); _ = await wait(8) { self.ear.state == .listen }
     await play(hush(0.4) + words + words + words + hush(1.2)); check(await wait(8) { self.ear.opened == ["https://www.youtube.com/watch?v=abcdefghijk"] }, "opens the song after she has spoken")
     check(ear.state == .rest, "and waits for her name again")
+    for (q, a, b) in [("台中車站", 24.137, 120.685), ("台南車站", 22.997, 120.212), ("逢甲夜市", 24.177, 120.645), ("基隆廟口", 25.128, 121.743), ("台北市信義區市府路1號", 25.0375, 121.5645)] {
+      let c = await ear.places.find(q); let far = c.map { hypot($0.latitude - a, $0.longitude - b) * 111 } ?? -1
+      say("place \(q) " + (c == nil ? "none" : String(format: "%.2f km off", far)))
+    }
+    await play(hush(1) + name + hush(1.3)); _ = await wait(8) { self.ear.state == .listen }
+    ear.opened = []; await play(hush(0.4) + words + words + words + words + words + hush(1.2)); _ = await wait(15) { !self.ear.opened.isEmpty }
+    check((ear.opened.first ?? "").hasPrefix("waze://?ll="), "leads the way with Waze: " + (ear.opened.first ?? "nothing"))
     say(bad == 0 ? "PASS" : "FAIL \(bad)"); exit(bad == 0 ? 0 : 1)
   }
 }

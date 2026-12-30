@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreLocation
 import SwiftUI
 import UIKit
 
@@ -24,6 +25,8 @@ final class Ear: NSObject, ObservableObject {
   @AppStorage("hop") var hop = false                  // open maps and YouTube through his Shortcut, which comes back here
   @AppStorage("hopName") var hopName = "小c帶路"
   @AppStorage("bright") var bright = true
+  @AppStorage("maps") var maps = "waze"               // or "google"
+  @AppStorage("resume") var resume = true
   let show = Show()                                   // the page with her on it
   var opened: [String] = []
 
@@ -31,9 +34,11 @@ final class Ear: NSObject, ObservableObject {
   private var ears: Listener?
   private var conv: AVAudioConverter?
   private let work = DispatchQueue(label: "ear")
-  private let plain = AVSpeechSynthesizer()          // the phone's own voice, only for "no network" and the like
   private let voice = Voice()
   private var ask: Ask?
+  let places = Places()
+  private var spot: Task<CLLocationCoordinate2D?, Never>?
+  private var song: Song?, silenced: Int?            // silenced: the second it had reached when the map was opened
   private var act: (type: String, url: String, note: String)?
   private var turns = 0, nudged = false, missed = 0, ducked = false, inCar = false, gone: Timer?, lastLine = -1, asked = Date(), firstSound = true, lastKind = ""
   var testing = false
@@ -111,6 +116,7 @@ final class Ear: NSObject, ObservableObject {
       engine.prepare(); try engine.start()
       on = true; tries = 0; lastFrame = Date(); if state == .off { rest() }; showRoute(); voice.lost()
       if first {
+        if !testing { places.ask() }
         log("開始聽 \(loose ? "寬鬆" : "一般") 電量 \(battery) \(route)")
         beat?.invalidate(); beat = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.pulse() }
       } else { log("重新接上 \(route)") }
@@ -181,7 +187,7 @@ final class Ear: NSObject, ObservableObject {
     guard hasKey, !relay.isEmpty else { say("先到設定填中繼站和通關密碼。"); return rest() }
     var i = Int.random(in: 0..<Lines.all.count); if i == lastLine { i = (i + 1) % Lines.all.count }; lastLine = i
     state = .talk
-    guard let d = Lines.sound(i) else { fetchLines(); say("怎麼了？"); DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { if self.state == .talk { self.listen("after") } }; return }
+    guard let d = Lines.sound(i) else { fetchLines(); she = "怎麼了？"; DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { if self.state == .talk { self.listen("after") } }; return }
     she = Lines.all[i]; note = "點她就停"; show.begin(""); show.text(she)
     voice.begin { [weak self] in self?.show.end(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { if self?.state == .talk { self?.listen("after") } } }
     voice.add(d); voice.close()
@@ -219,7 +225,10 @@ final class Ear: NSObject, ObservableObject {
     if kind == "A" { if firstSound { firstSound = false; log("回話 \(String(format: "%.1f", Date().timeIntervalSince(asked))) 秒 \(inCar ? "車上" : "") \(place)") }; voice.add(d) }
     if kind == "U", let o = try? JSONSerialization.jsonObject(with: d) as? [String: String] {
       act = (o["type"] ?? "", o["url"] ?? "", o["note"] ?? "")
-      if act?.type == "navigate" { note = "說完就開 Google 地圖" }
+      if act?.type == "navigate" {
+        let what = o["what"] ?? ""; note = "說完就帶你去" + what
+        spot = maps == "waze" && !what.isEmpty ? Task { @MainActor in await self.places.find(what) } : nil     // found while she is still talking
+      }
       if act?.type == "play_music" { note = "說完就放" + (o["what"] ?? "歌") }
     }
   }
@@ -232,23 +241,48 @@ final class Ear: NSObject, ObservableObject {
     turns += 1; missed = 0; show.end()
     if let a = act {
       act = nil; log("動作 " + a.type + (a.note.isEmpty || a.note == "ok" ? "" : " " + a.note)); rest()
-      if a.type != "end_chat", !a.url.isEmpty { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { self.go(a.url) } }      // the music is back at full volume first
+      if a.type == "navigate" { Task { @MainActor in await self.lead(a.url) } }
+      if a.type == "play_music", !a.url.isEmpty { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { self.play(a.url) } }      // the music is back at full volume first
       return
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { if self.state == .talk { self.listen(self.lastKind == "silence" ? "after" : "follow") } }
   }
-  /// Google Maps or YouTube. iOS allows this only while this app is the one on the screen
-  func go(_ url: String) {
-    guard let u = URL(string: url) else { return }
-    if testing { opened.append(url); return }
-    guard UIApplication.shared.applicationState == .active else { return log("沒開成：畫面不在小c") }
+  private func play(_ url: String) { if go(url) { song = Song(url: url, from: Date().addingTimeInterval(4)); silenced = nil } }
+  @MainActor private func lead(_ google: String) async {
+    var url = google
+    if maps == "waze" {
+      guard testing || UIApplication.shared.canOpenURL(URL(string: "waze://")!) else { log("沒裝 Waze"); return say("你手機還沒裝 Waze。") }
+      let c = await spot?.value; spot = nil
+      guard let c else { log("找不到地點"); return say("這個地方我找不到，講完整一點。") }
+      log("找到地點"); url = Places.waze(c)
+    }
+    try? await Task.sleep(nanoseconds: 350_000_000)
+    guard state == .rest || state == .off else { return }            // he has called her again meanwhile
+    let playing = song != nil && (testing || AVAudioSession.sharedInstance().isOtherAudioPlaying)
+    if go(url) { silenced = resume && playing ? song?.second(Date()) : nil }
+  }
+  /// back from the map: if the song did not survive it, carry on with it
+  private func carryOn() {
+    guard let at = silenced, let was = song else { return }; silenced = nil
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [self] in
+      guard on, state == .rest, UIApplication.shared.applicationState == .active else { return }
+      if AVAudioSession.sharedInstance().isOtherAudioPlaying { return log("歌還在放") }
+      log("歌停了，接著放"); if go(was.link(at)) { song = Song(url: was.url, from: Date().addingTimeInterval(4 - Double(at))) }
+    }
+  }
+
+  /// Google Maps, Waze or YouTube. iOS allows this only while this app is the one on the screen
+  @discardableResult func go(_ url: String) -> Bool {
+    guard let u = URL(string: url) else { return false }
+    if testing { opened.append(url); return true }
+    guard UIApplication.shared.applicationState == .active else { log("沒開成：畫面不在小c"); return false }
     if hop, !hopName.isEmpty {
       var c = URLComponents(string: "shortcuts://run-shortcut")!
       c.queryItems = [URLQueryItem(name: "name", value: hopName), URLQueryItem(name: "input", value: "text"), URLQueryItem(name: "text", value: url)]
       c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-      if let s = c.url { return UIApplication.shared.open(s) { ok in if !ok { self.log("捷徑打不開，直接開"); self.straight(u) } } }
+      if let s = c.url { UIApplication.shared.open(s) { ok in if !ok { self.log("捷徑打不開，直接開"); self.straight(u) } }; return true }
     }
-    straight(u)
+    straight(u); return true
   }
   private func straight(_ u: URL) { UIApplication.shared.open(u, options: [.universalLinksOnly: true]) { ok in if !ok { UIApplication.shared.open(u) } } }
   /// in the car the screen stays on, otherwise the phone locks and nothing can be opened
@@ -265,7 +299,11 @@ final class Ear: NSObject, ObservableObject {
     case .listen, .think, .talk: voice.stop(); rest()
     }
   }
-  private func say(_ s: String) { she = s; if testing { return }; let u = AVSpeechUtterance(string: s); u.voice = AVSpeechSynthesisVoice(language: "zh-TW"); u.rate = 0.52; plain.speak(u) }
+  /// "no network" and the like: in her own voice, kept on this phone, or only as text. Never the phone's voice
+  private func say(_ s: String) {
+    she = s; guard !testing, let i = Lines.extra.firstIndex(of: s), let d = Lines.sound(Lines.all.count + i) else { return }
+    show.begin(""); show.text(s); voice.begin { [weak self] in self?.show.end() }; voice.add(d); voice.close()
+  }
   func fetchLines() { guard hasKey, !relay.isEmpty else { return }; Lines.fetch(relay) { [weak self] in self?.log($0) } }
   func saveKey(_ k: String) { if !Key.set(k) { log("密碼沒存進去") }; hasKey = !Key.get().isEmpty; fetchLines() }
 
@@ -296,12 +334,13 @@ final class Ear: NSObject, ObservableObject {
     }
   }
   @objc private func away() { if on { log("切到背景") } }
-  @objc private func back() { if on { log("回到畫面"); if !engine.isRunning { begin(first: false) } } }
+  @objc private func back() { if on { log("回到畫面"); if !engine.isRunning { begin(first: false) }; carryOn() }; places.look() }
 }
 
 /// Her short answers to being called. Voiced once by his relay and kept on this phone; made again when her voice changes.
 enum Lines {
   static let all = ["幹嘛～", "蛤？怎樣。", "在啦在啦。", "又怎麼了？", "說。", "欸，我在。", "怎麼了？"]
+  static let extra = ["網路不太順，等一下再叫我。", "我這邊連不上，等一下再試。", "說太快了，等我一下。", "通關密碼不對，到設定改一下。", "這個地方我找不到，講完整一點。", "你手機還沒裝 Waze。"]
   private static var making = false
   private static let dir: URL = { let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("lines"); try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true); return d }()
   static var voice: String { UserDefaults.standard.string(forKey: "lineVoice") ?? "" }
@@ -311,11 +350,12 @@ enum Lines {
     Task { @MainActor in
       defer { making = false }
       var v = ""
-      for i in all.indices {
-        guard let r = Ask.request(relay, pack(["kind": "say", "text": all[i]])), let got = try? await URLSession.shared.data(for: r), let h = got.1 as? HTTPURLResponse else { return log("短句沒連上") }
+      let list = all + extra
+      for i in list.indices {
+        guard let r = Ask.request(relay, pack(["kind": "say", "text": list[i]])), let got = try? await URLSession.shared.data(for: r), let h = got.1 as? HTTPURLResponse else { return log("短句沒連上") }
         let d = got.0
         guard h.statusCode == 200, d.count > 3200, let x = h.value(forHTTPHeaderField: "X-Voice") else { return log("短句 \(h.statusCode)") }
-        if x == voice && i == 0 && all.indices.allSatisfy({ sound($0) != nil }) { return }
+        if x == voice && i == 0 && list.indices.allSatisfy({ sound($0) != nil }) { return }
         v = x
         do { try d.write(to: dir.appendingPathComponent("\(i).pcm"), options: .completeFileProtectionUntilFirstUserAuthentication) } catch { return log("短句存不進去") }
       }
