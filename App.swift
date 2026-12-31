@@ -15,6 +15,23 @@ struct Setup: View {
   @EnvironmentObject var ear: Ear
   @Environment(\.dismiss) private var dismiss
   @State private var key = ""
+  @State private var spots = Spot.all
+  @State private var spotName = ""
+  @State private var spotWhere = ""
+  @State private var told = ""
+  @State private var busy = false
+  /// looks the place up and shows what was found, so a wrong one is noticed here and not on the road
+  private func keep(here: Bool) {
+    let name = Spot.clean(spotName), q = spotWhere; busy = true; told = "找一下…"
+    Task { @MainActor in
+      defer { busy = false }
+      let c = here ? await ear.places.now() : await ear.places.find(q)
+      guard let c else { told = here ? "抓不到現在位置，看一下有沒有允許定位。" : "找不到，地址寫完整一點，例如 台中市西屯區台灣大道三段99號。"; return }
+      let a = await ear.places.about(c)
+      spots.removeAll { $0.name == name }; spots.append(Spot(name: name, lat: c.latitude, lon: c.longitude, about: a.isEmpty ? q : a)); Spot.all = spots
+      told = "存好「\(name)」：\(a.isEmpty ? q : a)。不對的話往左滑刪掉重存。"; spotName = ""; spotWhere = ""
+    }
+  }
   var body: some View {
     NavigationStack {
       Form {
@@ -34,10 +51,18 @@ struct Setup: View {
           Button("試一次") { dismiss(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { ear.go(ear.maps == "waze" ? "waze://" : "https://www.google.com/maps") } }
         } header: { Text("導航和音樂") } footer: { Text("畫面停在小c時，她才開得了導航和 YouTube。Waze 改地址不用按，Google 地圖要。") }
         Section {
+          ForEach(spots) { s in VStack(alignment: .leading, spacing: 2) { Text(s.name); Text(s.about).font(.footnote).foregroundStyle(.secondary) } }
+            .onDelete { spots.remove(atOffsets: $0); Spot.all = spots }
+          TextField("怎麼叫它，例如 家、分隊", text: $spotName)
+          TextField("地址或店名（用現在位置就不用填）", text: $spotWhere)
+          Button("找到並存起來") { keep(here: false) }.disabled(busy || Spot.clean(spotName).isEmpty || spotWhere.isEmpty)
+          Button("把我現在的位置存起來") { keep(here: true) }.disabled(busy || Spot.clean(spotName).isEmpty)
+          if !told.isEmpty { Text(told).font(.footnote) }
+        } header: { Text("常去的地方") } footer: { Text("存了就能說「回家」「帶我去分隊」。往左滑可以刪。地址只存在這支手機，她只知道名字。") }
+        Section {
           Toggle("打開 App 就開始聽", isOn: $ear.auto)
           Toggle("離開車子就自動關麥克風", isOn: $ear.leave)
           Toggle("在車上螢幕不要自動關", isOn: $ear.bright).onChange(of: ear.bright) { _ in ear.awake() }
-          Toggle("聊天時把音樂變小聲", isOn: $ear.duck)
         } header: { Text("車上") }
         Section {
           Toggle("比較容易叫到", isOn: $ear.loose)

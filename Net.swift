@@ -59,7 +59,7 @@ final class Ask: NSObject, URLSessionDataDelegate {
   private var frames = Frames(), good = false, over = false
   private lazy var session: URLSession = {
     let c = URLSessionConfiguration.ephemeral
-    c.timeoutIntervalForRequest = 25; c.timeoutIntervalForResource = 90; c.waitsForConnectivity = false
+    c.timeoutIntervalForRequest = 14; c.timeoutIntervalForResource = 90; c.waitsForConnectivity = false
     return URLSession(configuration: c, delegate: self, delegateQueue: .main)
   }()
 

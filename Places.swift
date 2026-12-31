@@ -52,6 +52,19 @@ final class Places: NSObject, CLLocationManagerDelegate {
     return hit >= 0.99 && short.count >= 2 ? 35 : hit >= 0.75 && short.count >= 4 ? 15 : -1
   }
 
+  /// the address of a spot, to show him what was found
+  func about(_ c: CLLocationCoordinate2D) async -> String {
+    guard let p = try? await CLGeocoder().reverseGeocodeLocation(CLLocation(latitude: c.latitude, longitude: c.longitude), preferredLocale: Locale(identifier: "zh_TW")).first else { return "" }
+    var out = ""; for x in [p.subAdministrativeArea ?? p.administrativeArea, p.locality, p.thoroughfare, p.subThoroughfare] { if let x, !out.contains(x) { out += x } }
+    return out.isEmpty ? (p.name ?? "") : out
+  }
+  /// where he is right now, asked afresh
+  @MainActor func now() async -> CLLocationCoordinate2D? {
+    let old = here; gps.desiredAccuracy = kCLLocationAccuracyNearestTenMeters; defer { gps.desiredAccuracy = kCLLocationAccuracyHundredMeters }; look()
+    for _ in 0..<40 { if let h = here, h !== old, h.horizontalAccuracy < 60 { return h.coordinate }; try? await Task.sleep(nanoseconds: 200_000_000) }
+    return here.flatMap { Date().timeIntervalSince($0.timestamp) < 60 ? $0.coordinate : nil }
+  }
+
   var notes: ((String) -> Void)?                                  // only for the test
   /// what: the place. area: the county or city she thinks it is in
   @MainActor func find(_ what: String, _ area: String = "") async -> CLLocationCoordinate2D? {
@@ -102,11 +115,32 @@ final class Places: NSObject, CLLocationManagerDelegate {
   static func waze(_ c: CLLocationCoordinate2D) -> String { String(format: "waze://?ll=%.6f,%.6f&navigate=yes", c.latitude, c.longitude) }
 }
 
+/// A place he goes to often. Only its name is told to her; where it is stays on this phone.
+struct Spot: Codable, Equatable, Identifiable {
+  let name: String, lat: Double, lon: Double, about: String
+  var id: String { name }
+  var at: CLLocationCoordinate2D { CLLocationCoordinate2D(latitude: lat, longitude: lon) }
+  static var all: [Spot] {
+    get { UserDefaults.standard.data(forKey: "spots").flatMap { try? JSONDecoder().decode([Spot].self, from: $0) } ?? [] }
+    set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: "spots") }
+  }
+  static func clean(_ s: String) -> String { String(Places.plain(s).prefix(12)) }
+  static func match(_ said: String, _ list: [Spot]) -> Spot? {
+    var t = Places.plain(said)
+    if let s = list.first(where: { clean($0.name) == t }) { return s }
+    for w in ["回到", "回", "去", "到", "我們", "我的", "我"] where t.hasPrefix(w) && t.count > w.count { t.removeFirst(w.count) }
+    if ["家", "家裡", "家里"].contains(t) { t = "家" }
+    return list.first { let n = clean($0.name); return n == t || (t == "家" && ["我家", "家裡"].contains(n)) || n == "我" + t }
+  }
+}
+
 /// The song she started last, to carry on with it when opening the map has silenced it.
 struct Song {
   let url: String
   var from: Date                                                  // when its first second was heard
   /// where it is now. After a few minutes it is no longer known which song is on: then it starts again from the top
   func second(_ now: Date) -> Int { let s = Int(now.timeIntervalSince(from)); return s > 8 && s < 200 ? s : 0 }
+  /// the same link a second time has to look new, or YouTube keeps it paused
+  static func fresh(_ url: String, _ n: Int) -> String { n > 0 && url.contains("watch?v=") ? url + "&t=\((n - 1) % 2 + 1)s" : url }
   func link(_ s: Int) -> String { s > 0 && url.contains("watch?v=") ? url + "&t=\(s)s" : url }
 }

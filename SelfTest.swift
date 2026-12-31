@@ -26,6 +26,9 @@ final class SelfTest {
 let g = Song(url: y, from: t0)
     check(g.link(g.second(t0 + 64)) == y + "&t=64s" && g.link(g.second(t0 + 5)) == y && g.link(g.second(t0 + 900)) == y, "song carries on")
     check(Places.waze(.init(latitude: 24.1369, longitude: 120.685)) == "waze://?ll=24.136900,120.685000&navigate=yes" , "waze link")
+    let sp = ["家", "分隊", "女友家"].map { Spot(name: $0, lat: 24, lon: 120, about: "") }, m = { (s: String) in Spot.match(s, sp)?.name ?? "-" }
+    check(m("家") == "家" && m("我家") == "家" && m("回家") == "家" && m("去分隊") == "分隊" && m("女友家") == "女友家" && m("第三分隊") == "-" && m("家樂福") == "-", "his places by name")
+    check(Song.fresh(y, 0) == y && Song.fresh(y, 1) == y + "&t=1s" && Song.fresh(y, 2) == y + "&t=2s" && Song.fresh(y, 3) == y + "&t=1s", "same song again")
     Key.forTest = "test"; ear.relay = "http://127.0.0.1:8099"; ear.testing = true; ear.saveKey("test")
     check(ear.makeEars(), "models")
     Task { @MainActor in await self.talk() }
@@ -44,7 +47,7 @@ let g = Song(url: y, from: t0)
     await play(hush(0.4) + words + hush(1.2)); check(await wait(8) { self.ear.she == "好，收到。" }, "sentence sent and answered: " + ear.he)
     check(await wait(8) { self.ear.state == .listen }, "listens again")
     await play(hush(7.6)); check(ear.state == .rest, "goes quiet by herself")
-    await play(name + words + hush(1.2)); check(await wait(8) { self.ear.he == "called" }, "name and sentence in one breath")
+    await play(name + words + hush(1.2)); check(await wait(8) { self.ear.he == "called" }, "name and sentence in one breath, the first try lost on the way")
     _ = await wait(6) { self.ear.state == .listen }; await play(hush(7.6))
     await play(name + hush(1.3)); _ = await wait(8) { self.ear.state == .listen }
     await play(hush(7.6)); check(await wait(8) { self.ear.she == "慢慢想，我在。" }, "a line when he says nothing")
@@ -65,8 +68,10 @@ let g = Song(url: y, from: t0)
     await play(hush(1) + name + hush(1.3)); _ = await wait(8) { self.ear.state == .listen }
     ear.opened = []; await play(hush(0.4) + words + words + words + words + words + hush(1.2)); _ = await wait(15) { !self.ear.opened.isEmpty }
     check((ear.opened.first ?? "").hasPrefix("waze://?ll="), "leads the way with Waze: " + (ear.opened.first ?? "nothing"))
-    ear.opened = []; ear.carryOn(); _ = await wait(8) { !self.ear.opened.isEmpty }
-    check((ear.opened.first ?? "").hasPrefix("https://www.youtube.com/watch?v=abcdefghijk"), "back from the map the song goes on: " + (ear.opened.first ?? "nothing"))
+    Spot.all = [Spot(name: "台中車站", lat: 24, lon: 120.5, about: "")]
+    await play(hush(1) + name + hush(1.3)); _ = await wait(8) { self.ear.state == .listen }
+    ear.opened = []; await play(hush(0.4) + words + words + words + words + words + hush(1.2)); _ = await wait(15) { !self.ear.opened.isEmpty }
+    check(ear.opened.first == "waze://?ll=24.000000,120.500000&navigate=yes", "his own place goes first: " + (ear.opened.first ?? "nothing")); Spot.all = []
     say(bad == 0 ? "PASS" : "FAIL \(bad)"); exit(bad == 0 ? 0 : 1)
   }
 }
