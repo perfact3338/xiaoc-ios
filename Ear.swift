@@ -20,6 +20,7 @@ final class Ear: NSObject, ObservableObject {
   @AppStorage("phoneMic") var phoneMic = false
   @AppStorage("auto") var auto = true
   @AppStorage("leave") var leave = true
+  @AppStorage("endmap") var endmap = true             // leaving the car: tell Waze that he is where he is, so it stops guiding
   @AppStorage("relay") var relay = ""
   @AppStorage("hop") var hop = false                  // open maps and YouTube through his Shortcut, which comes back here
   @AppStorage("hopName") var hopName = "小c帶路"
@@ -41,7 +42,7 @@ final class Ear: NSObject, ObservableObject {
   private var song: Song?, silenced: Int?            // silenced: the second it had reached when the map was opened
   private var act: (type: String, url: String, note: String)?
   private var turns = 0, nudged = false, missed = 0, inCar = false, gone: Timer?, lastLine = -1, asked = Date(), firstSound = true, lastKind = ""
-  var testing = false
+  var testing = false, trip: CLLocationCoordinate2D?, cable = false      // trip: where Waze was last sent; cable: it was a car, not a headset
   private var beat: Timer?
   private var lastFrame = Date()
   private var topLevel: Float = 0
@@ -259,18 +260,18 @@ final class Ear: NSObject, ObservableObject {
     if go(Song.fresh(url, again)) { song = Song(url: url, from: Date().addingTimeInterval(4)); silenced = nil }
   }
   @MainActor private func lead(_ google: String) async {
-    var url = google; let own = kept; kept = nil
+    var url = google, to: CLLocationCoordinate2D?; let own = kept; kept = nil
     if let own, maps != "waze" { url = String(format: "https://www.google.com/maps/dir/?api=1&destination=%.6f,%.6f&travelmode=driving&dir_action=navigate", own.lat, own.lon) }
     if maps == "waze" {
       guard testing || UIApplication.shared.canOpenURL(URL(string: "waze://")!) else { log("沒裝 Waze"); return say("你手機還沒裝 Waze。") }
       let found = await spot?.value, c = own?.at ?? found; spot = nil
       guard let c else { log("找不到地點"); return say("這個地方我找不到，講完整一點。") }
-      log("找到地點"); url = Places.waze(c)
+      log("找到地點"); url = Places.waze(c); to = c
     }
     try? await Task.sleep(nanoseconds: 350_000_000)
     guard state == .rest || state == .off else { return }            // he has called her again meanwhile
     let playing = song != nil && (testing || AVAudioSession.sharedInstance().isOtherAudioPlaying)
-    if go(url) { silenced = resume && playing ? song?.second(Date()) : nil }
+    if go(url) { trip = to; silenced = resume && playing ? song?.second(Date()) : nil }
   }
   /// back from the map: if the song did not survive it, carry on with it
   private func carryOn() {
@@ -330,9 +331,33 @@ final class Ear: NSObject, ObservableObject {
   private func showRoute() { let r = AVAudioSession.sharedInstance().currentRoute; car(r); route = "收音:" + (r.inputs.first?.portName ?? "無") + " 播放:" + (r.outputs.first?.portName ?? "無") }
   private func car(_ r: AVAudioSessionRouteDescription) {
     let now = (r.outputs + r.inputs).contains { $0.portType == .carAudio || $0.portType == .bluetoothHFP }
-    if now { if !inCar { log("上車 " + (r.outputs.first?.portType.rawValue ?? "")) }; inCar = true; gone?.invalidate(); gone = nil; awake(); return }
+    if now { if !inCar { log("上車 " + (r.outputs.first?.portType.rawValue ?? "")) }; inCar = true; cable = r.outputs.contains { $0.portType == .carAudio }; gone?.invalidate(); gone = nil; awake(); return }
     guard inCar, gone == nil, on else { return }
-    gone = Timer.scheduledTimer(withTimeInterval: 90, repeats: false) { [weak self] _ in guard let self, self.on else { return }; self.gone = nil; self.inCar = false; self.awake(); self.log("下車了"); if self.leave { self.stop() } }
+    // starting the engine or a loose plug also drops the car for a moment
+    gone = Timer.scheduledTimer(withTimeInterval: !cable ? 90 : trip == nil ? 15 : 8, repeats: false) { [weak self] _ in
+      guard let self, self.on else { return }; self.gone = nil; self.log("下車了")
+      if self.leave { Task { @MainActor in await self.leaving() } } else { self.inCar = false; self.awake() }
+    }
+  }
+  /// Out of the car: the microphone goes off, Waze is ended if it is still guiding, and this app closes itself.
+  @MainActor func leaving(at known: CLLocationCoordinate2D? = nil) async {
+    let to = trip, car = cable; trip = nil; cable = false; stop(); guard car else { return }
+    let task: UIBackgroundTaskIdentifier = testing ? .invalid : UIApplication.shared.beginBackgroundTask(); defer { if task != .invalid { UIApplication.shared.endBackgroundTask(task) } }
+    if endmap, let to {
+      if !testing && UIApplication.shared.applicationState != .active { log("Waze 沒辦法幫忙結束：畫面不在小c") }
+      else {
+        var c = known; if c == nil { c = await places.now() }
+        if on { return }                                               // he is back already
+        if let c, Places.apart(c, to) > 300 {
+          log("叫 Waze 結束導航"); let u = Places.waze(c)
+          if testing { opened.append(u) } else if let x = URL(string: u) { straight(x) }
+          try? await Task.sleep(nanoseconds: 2_000_000_000)
+        } else { log(c == nil ? "抓不到位置，Waze 沒幫忙結束" : "已經到目的地，Waze 會自己結束") }
+      }
+    }
+    if on { return }
+    log("關掉小c"); try? await Task.sleep(nanoseconds: 500_000_000)
+    if testing { opened.append("bye") } else { exit(0) }
   }
   @objc private func engineChanged() { DispatchQueue.main.async { self.voice.lost(); if self.on && !self.engine.isRunning { self.log("聲音裝置變了"); self.begin(first: false) } } }
   @objc private func servicesReset() { DispatchQueue.main.async { if self.on { self.log("系統重設聲音"); self.begin(first: false) } } }

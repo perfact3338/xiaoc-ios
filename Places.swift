@@ -52,6 +52,7 @@ final class Places: NSObject, CLLocationManagerDelegate {
     return hit >= 0.99 && short.count >= 2 ? 35 : hit >= 0.75 && short.count >= 4 ? 15 : -1
   }
 
+  static func apart(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D) -> Double { CLLocation(latitude: a.latitude, longitude: a.longitude).distance(from: CLLocation(latitude: b.latitude, longitude: b.longitude)) }
   /// the address of a spot, to show him what was found
   func about(_ c: CLLocationCoordinate2D) async -> String {
     guard let p = try? await CLGeocoder().reverseGeocodeLocation(CLLocation(latitude: c.latitude, longitude: c.longitude), preferredLocale: Locale(identifier: "zh_TW")).first else { return "" }

@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 
 /// Used only when the app is built: made-up recordings go through the whole conversation against a pretend relay.
@@ -72,6 +73,13 @@ let g = Song(url: y, from: t0)
     await play(hush(1) + name + hush(1.3)); _ = await wait(8) { self.ear.state == .listen }
     ear.opened = []; await play(hush(0.4) + words + words + words + words + words + hush(1.2)); _ = await wait(15) { !self.ear.opened.isEmpty }
     check(ear.opened.first == "waze://?ll=24.000000,120.500000&navigate=yes", "his own place goes first: " + (ear.opened.first ?? "nothing")); Spot.all = []
+    check(ear.trip?.latitude == 24, "knows where Waze was sent")
+    ear.opened = []; ear.cable = true; await ear.leaving(at: CLLocationCoordinate2D(latitude: 24.2, longitude: 120.6))
+    check(ear.opened == ["waze://?ll=24.200000,120.600000&navigate=yes", "bye"] && !ear.on, "out of the car: Waze ended, then closed: " + ear.opened.joined(separator: " "))
+    ear.opened = []; ear.cable = true; ear.trip = CLLocationCoordinate2D(latitude: 24.2, longitude: 120.601); await ear.leaving(at: CLLocationCoordinate2D(latitude: 24.2, longitude: 120.6))
+    check(ear.opened == ["bye"], "already there: Waze left alone")
+    ear.opened = []; ear.cable = false; ear.trip = CLLocationCoordinate2D(latitude: 24, longitude: 120); await ear.leaving(at: CLLocationCoordinate2D(latitude: 24.2, longitude: 120.6))
+    check(ear.opened.isEmpty, "a headset taken off does not close the app")
     say(bad == 0 ? "PASS" : "FAIL \(bad)"); exit(bad == 0 ? 0 : 1)
   }
 }

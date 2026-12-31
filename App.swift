@@ -61,9 +61,10 @@ struct Setup: View {
         } header: { Text("常去的地方") } footer: { Text("存了就能說「回家」「帶我去分隊」。往左滑可以刪。地址只存在這支手機，她只知道名字。") }
         Section {
           Toggle("打開 App 就開始聽", isOn: $ear.auto)
-          Toggle("離開車子就自動關麥克風", isOn: $ear.leave)
+          Toggle("下車就自動關掉小c", isOn: $ear.leave)
+          if ear.leave { Toggle("順便讓 Waze 結束導航（試驗）", isOn: $ear.endmap) }
           Toggle("在車上螢幕不要自動關", isOn: $ear.bright).onChange(of: ear.bright) { _ in ear.awake() }
-        } header: { Text("車上") }
+        } header: { Text("車上") } footer: { Text("拔線後大約 8 到 15 秒關掉。Waze 要畫面停在小c、手機沒鎖才幫得上忙。") }
         Section {
           Toggle("比較容易叫到", isOn: $ear.loose)
           Toggle("只用手機的麥克風", isOn: $ear.phoneMic)
