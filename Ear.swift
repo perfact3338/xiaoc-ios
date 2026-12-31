@@ -207,6 +207,7 @@ final class Ear: NSObject, ObservableObject {
     let user = header(h, "X-User-Text")
     if status == 200 {
       he = user; she = ""
+      if user.range(of: "(停|關|不要|別).{0,4}(歌|音樂|播|放)|(歌|音樂).{0,3}(停|關)", options: .regularExpression) != nil { song = nil; silenced = nil }      // he wants it quiet
       if wantsStop(user) { log("他說停"); return rest() }
       let v = h.value(forHTTPHeaderField: "X-Voice") ?? ""; if !v.isEmpty && v != Lines.voice { DispatchQueue.main.asyncAfter(deadline: .now() + 6) { self.fetchLines() } }
       state = .talk; note = "點她就停"; show.begin(h.value(forHTTPHeaderField: "X-Mood") ?? ""); voice.begin { [weak self] in self?.finished() }
@@ -258,16 +259,27 @@ final class Ear: NSObject, ObservableObject {
     }
     try? await Task.sleep(nanoseconds: 350_000_000)
     guard state == .rest || state == .off else { return }            // he has called her again meanwhile
-    let playing = song != nil && (testing || AVAudioSession.sharedInstance().isOtherAudioPlaying)
-    if go(url) { silenced = resume && playing ? song?.second(Date()) : nil }
+    let heard = AVAudioSession.sharedInstance().isOtherAudioPlaying, fresh = song.map { Date().timeIntervalSince($0.from) < 5400 } ?? false
+    if go(url) {
+      silenced = resume && fresh ? song?.second(Date()) : nil
+      if song != nil { log("去導航前 歌" + (heard ? "在放" : "沒聽到") + (silenced == nil ? "，不接" : "，回來接著放")) }
+    }
   }
-  /// back from the map: if the song did not survive it, carry on with it
-  private func carryOn() {
-    guard let at = silenced, let was = song else { return }; silenced = nil
-    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [self] in
-      guard on, state == .rest, UIApplication.shared.applicationState == .active else { return }
-      if AVAudioSession.sharedInstance().isOtherAudioPlaying { return log("歌還在放") }
-      log("歌停了，接著放"); if go(was.link(at)) { song = Song(url: was.url, from: Date().addingTimeInterval(4 - Double(at))) }
+  /// back from the map: opening it silences the song, so carry on with it. Whether another app is playing cannot be asked reliably here
+  func carryOn() {
+    guard silenced != nil else { return }
+    Task { @MainActor in
+      try? await Task.sleep(nanoseconds: 1_200_000_000)
+      for _ in 0..<60 {                                             // he may be talking to her: then right after that
+        guard on || testing, let at = silenced, let was = song else { return }
+        if state == .rest, UIApplication.shared.applicationState == .active {
+          silenced = nil; log("接著放歌，從 \(at) 秒")
+          if go(was.link(at)) { song = Song(url: was.url, from: Date().addingTimeInterval(4 - Double(at))) }
+          return
+        }
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+      }
+      silenced = nil; log("沒接著放：一直沒空")
     }
   }
 

@@ -65,6 +65,8 @@ let g = Song(url: y, from: t0)
     await play(hush(1) + name + hush(1.3)); _ = await wait(8) { self.ear.state == .listen }
     ear.opened = []; await play(hush(0.4) + words + words + words + words + words + hush(1.2)); _ = await wait(15) { !self.ear.opened.isEmpty }
     check((ear.opened.first ?? "").hasPrefix("waze://?ll="), "leads the way with Waze: " + (ear.opened.first ?? "nothing"))
+    ear.opened = []; ear.carryOn(); _ = await wait(8) { !self.ear.opened.isEmpty }
+    check((ear.opened.first ?? "").hasPrefix("https://www.youtube.com/watch?v=abcdefghijk"), "back from the map the song goes on: " + (ear.opened.first ?? "nothing"))
     say(bad == 0 ? "PASS" : "FAIL \(bad)"); exit(bad == 0 ? 0 : 1)
   }
 }
